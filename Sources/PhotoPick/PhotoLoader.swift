@@ -5,7 +5,7 @@ import CVips
 enum PhotoLoader {
     private static let initialized: Bool = {
         guard vips_init("PhotoPick") == 0 else { return false }
-        // The viewport owns the thumbnail cache. Release decoder pipelines after each read.
+        // PhotoPick owns the thumbnail cache. Release decoder pipelines after each read.
         vips_cache_set_max(0)
         return true
     }()

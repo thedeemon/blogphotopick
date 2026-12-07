@@ -9,6 +9,7 @@ let package = Package(
         .executableTarget(
             name: "PhotoPick",
             dependencies: ["CVips", .product(name: "Adwaita", package: "swift-adwaita")]
-        )
+        ),
+        .testTarget(name: "PhotoPickTests", dependencies: ["PhotoPick"])
     ]
 )
