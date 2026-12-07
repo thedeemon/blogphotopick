@@ -1,13 +1,31 @@
 #pragma once
 #include <vips/vips.h>
 
+static inline char *photopick_timestamp(VipsImage *image) {
+    const char *fields[] = {"exif-ifd2-DateTimeOriginal", "exif-ifd2-DateTimeDigitized", "exif-ifd0-DateTime"};
+    for (size_t i = 0; i < G_N_ELEMENTS(fields); i++) {
+        const char *value = NULL;
+        if (!vips_image_get_typeof(image, fields[i]) ||
+            vips_image_get_string(image, fields[i], &value))
+            continue;
+        // libvips may append a description after the EXIF date.
+        if (g_regex_match_simple("^[0-9]{4}:[0-9]{2}:[0-9]{2} [0-9]{2}:[0-9]{2}:[0-9]{2}( |$)", value, 0, 0)) {
+            char *stamp = g_strndup(value, 19);
+            stamp[4] = stamp[7] = '.';
+            return stamp;
+        }
+    }
+    return NULL;
+}
+
 // vips_thumbnail handles EXIF orientation and shrink-on-load. Swift cannot
 // call the variadic libvips operations directly.
 static inline unsigned char *photopick_decode(const char *path, int max_side,
-                                              int *width, int *height) {
+                                              int *width, int *height, char **timestamp) {
     VipsImage *thumb = NULL, *srgb = NULL, *rgba = NULL;
     unsigned char *pixels = NULL;
     size_t length = 0;
+    *timestamp = NULL;
     if (vips_thumbnail(path, &thumb, max_side, "size", VIPS_SIZE_DOWN, NULL) ||
         vips_colourspace(thumb, &srgb, VIPS_INTERPRETATION_sRGB, NULL))
         goto done;
@@ -24,6 +42,8 @@ static inline unsigned char *photopick_decode(const char *path, int max_side,
         *width = rgba->Xsize;
         *height = rgba->Ysize;
         pixels = vips_image_write_to_memory(rgba, &length);
+        if (pixels)
+            *timestamp = photopick_timestamp(thumb);
     }
 
 done:

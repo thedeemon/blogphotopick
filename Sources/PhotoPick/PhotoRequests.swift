@@ -24,7 +24,7 @@ struct PhotoRequests<Image> {
     private var previews: [Int: Preview] = [:]
     var selectedPreview: Preview? { previewOrder.first.flatMap { previews[$0] } }
 
-    // The bitmap itself lives on the row's Picture until eviction.
+    // The bitmap itself lives in the thumbnail list's cache until eviction.
     private var thumbnailUse: [Int: Int] = [:]
     private var clock = 0
     private var active: [Job: Int] = [:]

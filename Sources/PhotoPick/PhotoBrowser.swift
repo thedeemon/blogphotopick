@@ -1,36 +1,23 @@
 import Adwaita
 import Foundation
+import Glibc
 
 @MainActor
 final class PhotoBrowser {
     let window: ApplicationWindow
-    private let list = ListBox()
+    private let list = ThumbnailList()
     private let scroll = ScrolledWindow()
     private let preview = Picture()
     private let message = Label("")
-    private var files: [URL] = []
-    private var pictures: [Picture] = []
-    private var requests = PhotoRequests<Texture>()
+    private var folder = URL(fileURLWithPath: "/home/dee/Photos/Bedford", isDirectory: true)
+    private var files: [String] = []
+    private var requests = PhotoRequests<PhotoLoader.Photo>()
     private var settle: MainContext.Task?
+    private var closeTiming: (start: UInt64, previous: UInt64)?
 
     init(application: Application) {
-        window = ApplicationWindow(application: application, title: "PhotoPick", width: 1100, height: 720)
-        let header = HeaderBar()
-        let open = Button(label: "Open Folder…")
-        header.packStart(open)
-        open.onClicked { [weak self] in
-            guard let self else { return }
-            let dialog = FileDialog()
-            dialog.title = "Choose a photo folder"
-            dialog.selectFolder(parent: window) { [weak self] result in
-                if case .success(let path?) = result {
-                    self?.openFolder(URL(fileURLWithPath: path))
-                }
-            }
-        }
-
-        list.selectionMode = GTK_SELECTION_BROWSE
-        scroll.child = list
+        window = ApplicationWindow(application: application, title: "PhotoPick", width: 1300, height: 720)
+        scroll.child = list.view
         scroll.setSizeRequest(width: 174)
         scroll.hexpand = false
         scroll.setPolicy(horizontal: GTK_POLICY_NEVER, vertical: GTK_POLICY_AUTOMATIC)
@@ -46,95 +33,186 @@ final class PhotoBrowser {
         body.append(scroll)
         body.append(Separator(orientation: .vertical))
         body.append(canvas)
-        window.setContent(ToolbarView(content: body, topBar: header))
+        let layout = ToolbarView(content: body, topBar: HeaderBar())
+        layout.addTopBar(makeToolbar())
+        window.setContent(layout)
+
+        window.onCloseRequest { [weak self] in
+            if let self {
+                let now = DispatchTime.now().uptimeNanoseconds
+                closeTiming = (now, now)
+                print("closeWindow (\(files.count) photos): close request received")
+            }
+            return false // Continue GTK's normal close handling.
+        }
+        list.view.onUnmap { [weak self] in self?.recordCloseStage("thumbnail list unmap") }
+        window.onUnmap { [weak self] in self?.recordCloseStage("window unmap") }
+        window.onUnrealize { [weak self] in self?.recordCloseStage("window unrealize") }
 
         let adjustment = scroll.verticalAdjustment
         adjustment.onValueChanged { [weak self] in self?.viewportChanged() }
         adjustment.onChanged { [weak self] in self?.viewportChanged() }
-        list.onMap { [weak self] in self?.viewportChanged() }
-        list.onRowSelected { [weak self] row in
-            guard let self, let index = row?.index, files.indices.contains(index) else { return }
+        list.view.onMap { [weak self] in self?.viewportChanged() }
+        list.selection.onSelectionChanged { [weak self] in
+            guard let self else { return }
+            let index = list.selection.selected
+            guard files.indices.contains(index) else { return }
             select(index)
         }
-        openFolder(URL(fileURLWithPath: "/home/dee/Photos/Bedford"))
+        openFolder(folder)
+    }
+
+    func recordCloseStage(_ stage: String) {
+        guard let timing = closeTiming else { return }
+        let now = DispatchTime.now().uptimeNanoseconds
+        closeTiming = (timing.start, now)
+        let interval = Double(now - timing.previous) / 1_000_000
+        let total = Double(now - timing.start) / 1_000_000
+        print("closeWindow " + stage + String(format: ": +%.2f ms (%.2f ms total)", interval, total))
+    }
+
+    private func makeToolbar() -> Widget {
+        let row = Box(orientation: .horizontal, spacing: 6)
+        row.setMargins(6)
+
+        let browse = Button(label: "Browse")
+        browse.onClicked { [weak self] in
+            guard let self else { return }
+            let dialog = FileDialog()
+            dialog.title = "Choose an input folder"
+            dialog.selectFolder(parent: window) { [weak self] result in
+                if case .success(let path?) = result {
+                    self?.openFolder(URL(fileURLWithPath: path))
+                }
+            }
+        }
+        row.append(browse)
+
+        let controls = Box(orientation: .horizontal, spacing: 6)
+        controls.sensitive = false
+        row.append(controls)
+
+        func field(_ text: String, columns: Int32) -> Entry {
+            let entry = Entry()
+            entry.text = text
+            gtk_editable_set_width_chars(entry.opaquePointer, columns)
+            return entry
+        }
+
+        controls.append(Label("Out:"))
+        let path = field("/tmp/pic01.jpg", columns: 22)
+        path.tooltipText = "Output file"
+        controls.append(path)
+        controls.append(Button(label: "Save"))
+        controls.append(Button(label: "Zoom"))
+        controls.append(Label("rotate:"))
+        for title in ["L", "R", "Horizon", "Crop", "AutoLevel", "Undo", "Undo All"] {
+            controls.append(Button(label: title))
+        }
+        controls.append(Label("max size:"))
+        controls.append(field("1920", columns: 4))
+        controls.append(Label("×"))
+        controls.append(field("1200", columns: 4))
+        controls.append(Button(label: "?"))
+
+        let toolbar = ScrolledWindow(child: row)
+        toolbar.setPolicy(horizontal: GTK_POLICY_AUTOMATIC, vertical: GTK_POLICY_NEVER)
+        return toolbar
     }
 
     private func openFolder(_ folder: URL) {
+        let start = DispatchTime.now().uptimeNanoseconds
+        var stageStart = start
+        var timings: [String] = []
+        func milliseconds(_ nanoseconds: UInt64) -> String {
+            String(format: "%.2f ms", Double(nanoseconds) / 1_000_000)
+        }
+        func record(_ stage: String) {
+            let now = DispatchTime.now().uptimeNanoseconds
+            timings.append("  " + stage + ": " + milliseconds(now - stageStart))
+            stageStart = now
+        }
+        defer {
+            let total = DispatchTime.now().uptimeNanoseconds - start
+            print((["openFolder " + folder.path] + timings + ["  total: " + milliseconds(total)])
+                .joined(separator: "\n"))
+        }
+
+        let previousCount = files.count
         settle?.cancel()
         files.removeAll()
-        list.removeAll()
-        pictures.removeAll()
+        list.replaceFiles([])
+        self.folder = folder
         preview.setPaintable(nil)
         message.visible = true
         window.title = "PhotoPick — " + folder.lastPathComponent
-        let extensions = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif"]
+        record("clear previous folder (\(previousCount) photos)")
+        let extensions: Set<String> = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif"]
         do {
-            let entries = try FileManager.default.contentsOfDirectory(
-                at: folder, includingPropertiesForKeys: [.isRegularFileKey], options: [.skipsHiddenFiles])
-            files = entries.filter {
-                extensions.contains($0.pathExtension.lowercased())
-                    && (try? $0.resourceValues(forKeys: [.isRegularFileKey]).isRegularFile) == true
-            }.sorted { $0.lastPathComponent < $1.lastPathComponent }
+            let directory = folder.path
+            let entries = try FileManager.default.contentsOfDirectory(atPath: directory)
+            record("enumerate directory (\(entries.count) entries)")
+            files = entries.filter { name in
+                guard !name.hasPrefix("."), let dot = name.lastIndex(of: "."),
+                      extensions.contains(name[name.index(after: dot)...].lowercased()) else { return false }
+                var info = stat()
+                return lstat(directory + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+            }
+            record("filter image files (\(files.count) photos)")
+            files.sort()
+            record("sort filenames")
         } catch {
+            record("enumerate directory (failed)")
             requests.openFolder(count: 0)
             message.text = "Could not open " + folder.path + "\n" + error.localizedDescription
+            record("show folder error")
             return
         }
 
         requests.openFolder(count: files.count)
-        for file in files {
-            let picture = Picture()
-            picture.contentFit = GTK_CONTENT_FIT_CONTAIN
-            let frame = Overlay()
-            frame.child = Box(orientation: .vertical)
-            frame.setSizeRequest(height: 94)
-            frame.addOverlay(picture)
-            let caption = Label(file.lastPathComponent)
-            caption.ellipsize = PANGO_ELLIPSIZE_MIDDLE
-            caption.maxWidthChars = 18
-            let row = Box(orientation: .vertical, spacing: 2)
-            row.tooltipText = file.lastPathComponent
-            row.append(frame)
-            row.append(caption)
-            pictures.append(picture)
-            list.append(row)
-        }
+        record("reset photo requests")
+        list.replaceFiles(files)
+        record("install virtual thumbnail list model")
         scroll.verticalAdjustment.value = 0
         if files.isEmpty {
             message.text = "No photos in " + folder.lastPathComponent
         } else {
-            list.selectRow(at: 0)
+            list.selection.selected = 0
             viewportChanged()
         }
+        record(files.isEmpty ? "show empty folder" : "select first photo and schedule loads")
     }
 
     private func select(_ index: Int) {
         requests.select(index)
-        preview.alternativeText = files[index].lastPathComponent
+        preview.alternativeText = files[index]
         showSelection(index)
         dispatchJobs()
     }
 
     private func showSelection(_ index: Int) {
         let cached = requests.selectedPreview
-        preview.setPaintable(cached?.image)
+        let fileTitle = "PhotoPick — " + files[index]
+        window.title = fileTitle + (cached?.image?.timestamp.map { " (" + $0 + ")" } ?? "")
+        preview.setPaintable(cached?.image?.texture)
         message.visible = cached?.image == nil
         if message.visible {
             let prefix = cached == nil ? "Loading " : "Could not read "
-            message.text = prefix + files[index].lastPathComponent
+            message.text = prefix + files[index]
         }
     }
 
     private func dispatchJobs() {
         while let job = requests.nextJob() {
-            PhotoLoader.load(files[job.index], maxSide: job.kind == .preview ? 2560 : 256) { [weak self] texture in
+            let url = folder.appendingPathComponent(files[job.index], isDirectory: false)
+            PhotoLoader.load(url, maxSide: job.kind == .preview ? 2560 : 256) { [weak self] photo in
                 guard let self else { return }
-                switch requests.finish(job, image: texture) {
+                switch requests.finish(job, image: photo) {
                 case .selectedPreview:
                     showSelection(job.index)
                 case .thumbnail(let evicted):
-                    if let evicted { pictures[evicted].setPaintable(nil) }
-                    if evicted != job.index { pictures[job.index].setPaintable(texture) }
+                    if let evicted { list.setThumbnail(nil, at: evicted) }
+                    if evicted != job.index { list.setThumbnail(photo?.texture, at: job.index) }
                 case .none:
                     break
                 }
@@ -152,17 +230,7 @@ final class PhotoBrowser {
     }
 
     private func loadViewport() {
-        let adjustment = scroll.verticalAdjustment
-        guard !files.isEmpty, adjustment.pageSize > 0, let lastRow = list.rowAt(files.count - 1) else { return }
-        let bottom = lastRow.allocation.y + lastRow.allocation.height
-        let firstY = max(0, Int(floor(adjustment.value)))
-        let lastY = min(bottom, Int(ceil(adjustment.value + adjustment.pageSize))) - 1
-        guard firstY <= lastY,
-              let first = gtk_list_box_get_row_at_y(list.opaquePointer, Int32(firstY)),
-              let last = gtk_list_box_get_row_at_y(list.opaquePointer, Int32(lastY)) else { return }
-        let start = Int(gtk_list_box_row_get_index(first))
-        let end = Int(gtk_list_box_row_get_index(last)) + 1
-        requests.setViewport(start..<end)
+        requests.setViewport(list.visibleRows())
         dispatchJobs()
     }
 }
