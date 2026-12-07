@@ -1,0 +1,11 @@
+import Adwaita
+
+let app = Application(id: "com.example.PhotoPick")
+var browser: PhotoBrowser?
+app.onActivate {
+    if browser == nil {
+        browser = PhotoBrowser(application: app)
+    }
+    browser?.window.present()
+}
+app.run()
