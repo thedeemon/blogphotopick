@@ -5,6 +5,8 @@ import Glibc
 @MainActor
 final class PhotoBrowser {
     let window: ApplicationWindow
+    private let application: Application
+    private var helpWindow: ApplicationWindow?
     private let list = ThumbnailList()
     private let scroll = ScrolledWindow()
     private let preview = Picture()
@@ -27,6 +29,7 @@ final class PhotoBrowser {
     private var settle: MainContext.Task?
 
     init(application: Application) {
+        self.application = application
         window = ApplicationWindow(application: application, title: "PhotoPick", width: 1300, height: 720)
         scroll.child = list.view
         scroll.setSizeRequest(width: 174)
@@ -169,7 +172,9 @@ final class PhotoBrowser {
         heightField.onActivate(commit)
         sizeFocus.onLeave(commit)
         controls.append(dimensions)
-        button("?")
+        let help = Button(label: "?")
+        help.onClicked { [weak self] in self?.showHelp() }
+        controls.append(help)
 
         let toolbar = ScrolledWindow(child: row)
         toolbar.setPolicy(horizontal: GTK_POLICY_AUTOMATIC, vertical: GTK_POLICY_NEVER)
@@ -260,6 +265,55 @@ final class PhotoBrowser {
         } else {
             checkDestination()
         }
+    }
+
+    private func showHelp() {
+        if let helpWindow {
+            helpWindow.present()
+            return
+        }
+        let text: String
+        if let url = Bundle.module.url(forResource: "help", withExtension: "txt"),
+           let contents = try? String(contentsOf: url, encoding: .utf8) {
+            text = contents
+        } else {
+            text = "Could not load the help text."
+        }
+
+        let helpWindow = ApplicationWindow(application: application, title: "PhotoPick Help", width: 760, height: 900)
+        helpWindow.modal = true
+        helpWindow.transientFor = window
+
+        let textView = TextView()
+        textView.text = text
+        textView.editable = false
+        textView.cursorVisible = false
+        textView.wrapMode = .wordChar
+        textView.justification = .left
+        textView.setMargins(16)
+
+        let textScroll = ScrolledWindow(child: textView)
+        textScroll.setPolicy(horizontal: GTK_POLICY_NEVER, vertical: GTK_POLICY_AUTOMATIC)
+        textScroll.hexpand = true
+        textScroll.vexpand = true
+
+        let ok = Button(label: "Ok")
+        ok.onClicked { [weak self] in self?.helpWindow?.close() }
+        let buttons = Box(orientation: .horizontal)
+        buttons.halign = .end
+        buttons.setMargins(12)
+        buttons.append(ok)
+
+        let content = Box(orientation: .vertical)
+        content.append(textScroll)
+        content.append(buttons)
+        helpWindow.setContent(content)
+        helpWindow.onCloseRequest { [weak self] in
+            self?.helpWindow = nil
+            return false
+        }
+        self.helpWindow = helpWindow
+        helpWindow.present()
     }
 
     private func confirm(_ heading: String, body: String, action: String,
