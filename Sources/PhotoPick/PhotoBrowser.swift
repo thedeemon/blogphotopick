@@ -8,6 +8,7 @@ final class PhotoBrowser {
     private let list = ThumbnailList()
     private let scroll = ScrolledWindow()
     private let preview = Picture()
+    private lazy var marks = PreviewMarks(preview: preview)
     private let message = Label("")
     private var folder = URL(fileURLWithPath: "/home/dee/Photos/Bedford", isDirectory: true)
     private var files: [String] = []
@@ -26,6 +27,15 @@ final class PhotoBrowser {
         let canvas = Overlay().hexpand().vexpand()
         canvas.child = Box(orientation: .vertical)
         canvas.addOverlay(preview)
+        canvas.addOverlay(marks.area)
+        let keys = EventControllerKey()
+        gtk_event_controller_set_propagation_phase(keys.opaquePointer, GTK_PHASE_CAPTURE)
+        keys.onKeyPressed { [weak self] key, _, _ in
+            guard key == GDK_KEY_Escape else { return false }
+            self?.marks.clear()
+            return true
+        }
+        window.addController(keys)
         message.wrap = true
         message.setMargins(16)
         canvas.addOverlay(message)
@@ -144,6 +154,7 @@ final class PhotoBrowser {
         list.replaceFiles([])
         self.folder = folder
         preview.setPaintable(nil)
+        marks.imageChanged()
         message.visible = true
         window.title = "PhotoPick — " + folder.lastPathComponent
         record("clear previous folder (\(previousCount) photos)")
@@ -195,6 +206,7 @@ final class PhotoBrowser {
         let fileTitle = "PhotoPick — " + files[index]
         window.title = fileTitle + (cached?.image?.timestamp.map { " (" + $0 + ")" } ?? "")
         preview.setPaintable(cached?.image?.texture)
+        marks.imageChanged()
         message.visible = cached?.image == nil
         if message.visible {
             let prefix = cached == nil ? "Loading " : "Could not read "
@@ -205,7 +217,7 @@ final class PhotoBrowser {
     private func dispatchJobs() {
         while let job = requests.nextJob() {
             let url = folder.appendingPathComponent(files[job.index], isDirectory: false)
-            PhotoLoader.load(url, maxSide: job.kind == .preview ? 2560 : 256) { [weak self] photo in
+            PhotoLoader.load(url, maxSide: job.kind == .preview ? 4000 : 256) { [weak self] photo in
                 guard let self else { return }
                 switch requests.finish(job, image: photo) {
                 case .selectedPreview:
