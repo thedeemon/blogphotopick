@@ -8,6 +8,7 @@ final class PhotoBrowser {
     private let list = ThumbnailList()
     private let scroll = ScrolledWindow()
     private let preview = Picture()
+    private var displayedIndex: Int?
     private lazy var marks = PreviewMarks(preview: preview)
     private let message = Label("")
     private var folder = URL(fileURLWithPath: "/home/dee/Photos/Bedford", isDirectory: true)
@@ -141,7 +142,7 @@ final class PhotoBrowser {
 
         controls.append(Label("Out:"))
         let path = Entry()
-        configure(path, text: "/tmp/pic01.jpg", columns: 22)
+        configure(path, text: "/home/dee/zhzm/pic01.jpg", columns: 22)
         path.tooltipText = "Output file"
         path.sensitive = false
         controls.append(path)
@@ -212,6 +213,7 @@ final class PhotoBrowser {
         files.removeAll()
         list.replaceFiles([])
         self.folder = folder
+        displayedIndex = nil
         preview.setPaintable(nil)
         marks.imageChanged()
         message.visible = true
@@ -254,11 +256,11 @@ final class PhotoBrowser {
     }
 
     private func alignHorizon() {
-        if let angle = marks.horizonAngle { apply(.horizon(angle)) }
+        if marks.area.sensitive, let angle = marks.horizonAngle { apply(.horizon(angle)) }
     }
 
     private func cropSelection() {
-        if let bounds = marks.cropSelection { apply(.crop(bounds)) }
+        if marks.area.sensitive, let bounds = marks.cropSelection { apply(.crop(bounds)) }
     }
 
     private func apply(_ edit: Edit) {
@@ -271,8 +273,6 @@ final class PhotoBrowser {
         default: break
         }
         requests.invalidatePreview(index)
-        // The selected preview will be replaced by the newly rendered result.
-        // Hide old geometry so a second crop cannot use coordinates from it.
         showSelection(index)
         dispatchJobs()
     }
@@ -287,14 +287,26 @@ final class PhotoBrowser {
     private func showSelection(_ index: Int) {
         let cached = requests.selectedPreview
         let fileTitle = "PhotoPick — " + files[index]
-        window.title = fileTitle + (cached?.image?.timestamp.map { " (" + $0 + ")" } ?? "")
-        preview.setPaintable(cached?.image?.texture)
-        marks.imageChanged()
-        message.visible = cached?.image == nil
-        if message.visible {
-            let prefix = cached == nil ? "Loading " : "Could not read "
-            message.text = prefix + files[index]
+        marks.area.sensitive = cached?.image != nil
+        if let photo = cached?.image {
+            preview.setPaintable(photo.texture)
+            displayedIndex = index
+            window.title = fileTitle + (photo.timestamp.map { " (" + $0 + ")" } ?? "")
+            message.visible = false
+        } else {
+            // Keep the last successful render of this photo on screen during edits.
+            if displayedIndex != index {
+                preview.setPaintable(nil)
+                displayedIndex = nil
+                window.title = fileTitle
+            }
+            message.visible = cached != nil || displayedIndex == nil
+            if message.visible {
+                let prefix = cached == nil ? "Loading " : "Could not read "
+                message.text = prefix + files[index]
+            }
         }
+        marks.imageChanged()
     }
 
     private func dispatchJobs() {

@@ -37,12 +37,12 @@ private func withPPM(width: Int, height: Int, rgb: [UInt8], check: (URL) throws 
     try check(url)
 }
 
-private func pixels(_ url: URL, state: State = State(), width: Int32 = 1920, height: Int32 = 1200) throws -> PhotoLoader.Pixels {
+private func pixels(_ url: URL, state: State = State(), width: Int32 = 1920, height: Int32 = 1200) throws -> ImagePixels {
     let settings = RenderSettings(state: state, size: OutputSize(width: width, height: height))
     return try #require(PhotoLoader.render(url, settings: settings))
 }
 
-private func red(_ pixels: PhotoLoader.Pixels) -> [UInt8] {
+private func red(_ pixels: ImagePixels) -> [UInt8] {
     stride(from: 0, to: pixels.rgba.count, by: 4).map { pixels.rgba[$0] }
 }
 
