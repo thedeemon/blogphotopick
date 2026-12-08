@@ -7,7 +7,10 @@ final class PhotoBrowser {
     let window: ApplicationWindow
     private let application: Application
     private var helpWindow: ApplicationWindow?
-    private let list = ThumbnailList()
+    private lazy var list = ThumbnailList { [weak self] name in
+        guard let self else { return false }
+        return savedFiles[folder.appendingPathComponent(name, isDirectory: false)] != nil
+    }
     private let scroll = ScrolledWindow()
     private let preview = Picture()
     private var displayedIndex: Int?
@@ -349,6 +352,7 @@ final class PhotoBrowser {
                 switch result {
                 case .success:
                     self.savedFiles[source] = path
+                    self.list.refreshSavedFrames()
                     self.outputField.text = JPEGExport.nextPath(path)
                 case .failure(let error):
                     self.showSaveError("Could not save " + path + "\n" + String(describing: error))
@@ -393,7 +397,6 @@ final class PhotoBrowser {
 
     private func select(_ index: Int) {
         requests.select(index)
-        preview.alternativeText = files[index]
         showSelection(index)
         dispatchJobs()
     }
@@ -405,20 +408,22 @@ final class PhotoBrowser {
         marks.area.sensitive = cached?.image != nil
         if let photo = cached?.image {
             preview.setPaintable(photo.texture)
+            preview.alternativeText = files[index]
             displayedIndex = index
             window.title = fileTitle + (photo.timestamp.map { " (" + $0 + ")" } ?? "")
             message.visible = false
         } else {
-            // Keep the last successful render of this photo on screen during edits.
             if displayedIndex != index {
-                preview.setPaintable(nil)
-                displayedIndex = nil
                 window.title = fileTitle
+                if cached != nil {
+                    preview.setPaintable(nil)
+                    preview.alternativeText = nil
+                    displayedIndex = nil
+                }
             }
-            message.visible = cached != nil || displayedIndex == nil
+            message.visible = cached != nil
             if message.visible {
-                let prefix = cached == nil ? "Loading " : "Could not read "
-                message.text = prefix + files[index]
+                message.text = "Could not read " + files[index]
             }
         }
         marks.imageChanged()
