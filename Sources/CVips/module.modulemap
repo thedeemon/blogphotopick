@@ -1,5 +1,5 @@
 module CVips [system] {
-    header "PhotoDecode.h"
+    header "PhotoIO.h"
     link "vips"
     export *
 }

@@ -18,6 +18,11 @@ final class PhotoBrowser {
     private var outputSize = OutputSize()
     private let widthField = Entry()
     private let heightField = Entry()
+    private let outputField = Entry()
+    private let outputFocus = EventControllerFocus()
+    private let saveButton = Button(label: "Save")
+    private var saving = false
+    private var savedFiles: [URL: String] = [:]
     private let sizeFocus = EventControllerFocus()
     private var settle: MainContext.Task?
     private var closeTiming: (start: UInt64, previous: UInt64)?
@@ -37,15 +42,16 @@ final class PhotoBrowser {
         let keys = EventControllerKey()
         gtk_event_controller_set_propagation_phase(keys.opaquePointer, GTK_PHASE_CAPTURE)
         keys.onKeyPressed { [weak self] key, _, modifiers in
-            guard let self else { return false }
+            guard let self, window.visibleDialog == nil else { return false }
             if key == GDK_KEY_Escape {
                 marks.clear()
                 return true
             }
-            guard !sizeFocus.containsFocus,
+            guard !sizeFocus.containsFocus, !outputFocus.containsFocus,
                   modifiers.rawValue & (GDK_CONTROL_MASK.rawValue | GDK_ALT_MASK.rawValue | GDK_SUPER_MASK.rawValue) == 0
             else { return false }
             switch Int32(key) {
+            case GDK_KEY_g: saveSelection()
             case GDK_KEY_l: apply(.turn(1))
             case GDK_KEY_r: apply(.turn(3))
             case GDK_KEY_h: alignHorizon()
@@ -141,12 +147,13 @@ final class PhotoBrowser {
         }
 
         controls.append(Label("Out:"))
-        let path = Entry()
-        configure(path, text: "/home/dee/zhzm/pic01.jpg", columns: 22)
-        path.tooltipText = "Output file"
-        path.sensitive = false
-        controls.append(path)
-        button("Save")
+        configure(outputField, text: "/home/dee/zhzm/pic01.jpg", columns: 32)
+        outputField.tooltipText = "Output file"
+        outputField.addController(outputFocus)
+        controls.append(outputField)
+        saveButton.sensitive = false
+        saveButton.onClicked { [weak self] in self?.saveSelection() }
+        controls.append(saveButton)
         button("Zoom")
         controls.append(Label("rotate:"))
         button("L") { $0.apply(.turn(1)) }
@@ -158,8 +165,8 @@ final class PhotoBrowser {
         button("Undo All") { $0.apply(.undoAll) }
         controls.append(Label("max size:"))
         let dimensions = Box(orientation: .horizontal, spacing: 6)
-        configure(widthField, text: String(outputSize.width), columns: 4)
-        configure(heightField, text: String(outputSize.height), columns: 4)
+        configure(widthField, text: String(outputSize.width), columns: 6)
+        configure(heightField, text: String(outputSize.height), columns: 6)
         dimensions.append(widthField)
         dimensions.append(Label("×"))
         dimensions.append(heightField)
@@ -214,6 +221,7 @@ final class PhotoBrowser {
         list.replaceFiles([])
         self.folder = folder
         displayedIndex = nil
+        saveButton.sensitive = false
         preview.setPaintable(nil)
         marks.imageChanged()
         message.visible = true
@@ -255,6 +263,96 @@ final class PhotoBrowser {
         record(files.isEmpty ? "show empty folder" : "select first photo and schedule loads")
     }
 
+    private func saveSelection() {
+        let index = list.selection.selected
+        guard !saving, files.indices.contains(index), let photo = requests.selectedPreview?.image else { return }
+        let source = folder.appendingPathComponent(files[index], isDirectory: false)
+        let path = outputField.text
+        guard !path.isEmpty, !path.hasSuffix("/") else {
+            showSaveError("Enter an output filename.")
+            return
+        }
+
+        saving = true
+        saveButton.sensitive = false
+        outputField.sensitive = false
+        func checkDestination() {
+            let destination = URL(fileURLWithPath: (path as NSString).expandingTildeInPath)
+            var directory: ObjCBool = false
+            if FileManager.default.fileExists(atPath: destination.path, isDirectory: &directory) {
+                if directory.boolValue {
+                    finishSaving()
+                    showSaveError("The output path is a directory. Enter a filename.")
+                    return
+                }
+                confirm("Overwrite file?", body: destination.path, action: "Overwrite") { overwrite in
+                    if overwrite {
+                        self.write(photo, source: source, destination: destination, path: path, overwrite: true)
+                    } else {
+                        var next = JPEGExport.nextPath(path)
+                        while FileManager.default.fileExists(atPath: (next as NSString).expandingTildeInPath) {
+                            next = JPEGExport.nextPath(next)
+                        }
+                        self.outputField.text = next
+                        self.finishSaving()
+                    }
+                }
+            } else {
+                write(photo, source: source, destination: destination, path: path, overwrite: false)
+            }
+        }
+        if let previous = savedFiles[source] {
+            confirm("Save this photo again?", body: "Previously saved to " + previous, action: "Save Again") { proceed in
+                if proceed { checkDestination() } else { self.finishSaving() }
+            }
+        } else {
+            checkDestination()
+        }
+    }
+
+    private func confirm(_ heading: String, body: String, action: String,
+                         response: @escaping @MainActor (Bool) -> Void) {
+        let dialog = AlertDialog(heading: heading, body: body)
+        dialog.addResponse("cancel", label: "Cancel")
+        dialog.addResponse("accept", label: action)
+        dialog.closeResponse = "cancel"
+        dialog.defaultResponse = "cancel"
+        dialog.onResponse { response($0 == "accept") }
+        dialog.present(window)
+    }
+
+    private func write(_ photo: PhotoLoader.Photo, source: URL, destination: URL, path: String, overwrite: Bool) {
+        let image = JPEGExport.Image(texture: photo.texture)
+        let app = Application.current
+        app?.hold()
+        DispatchQueue.global(qos: .userInitiated).async {
+            let result = Result { try image.write(to: destination, overwrite: overwrite) }
+            MainContext.idle {
+                defer { app?.release() }
+                self.finishSaving()
+                switch result {
+                case .success:
+                    self.savedFiles[source] = path
+                    self.outputField.text = JPEGExport.nextPath(path)
+                case .failure(let error):
+                    self.showSaveError("Could not save " + path + "\n" + String(describing: error))
+                }
+            }
+        }
+    }
+
+    private func finishSaving() {
+        saving = false
+        outputField.sensitive = true
+        saveButton.sensitive = requests.selectedPreview?.image != nil
+    }
+
+    private func showSaveError(_ text: String) {
+        let dialog = AlertDialog(heading: "Save failed", body: text)
+        dialog.addResponse("close", label: "Close")
+        dialog.present(window)
+    }
+
     private func alignHorizon() {
         if marks.area.sensitive, let angle = marks.horizonAngle { apply(.horizon(angle)) }
     }
@@ -287,6 +385,7 @@ final class PhotoBrowser {
     private func showSelection(_ index: Int) {
         let cached = requests.selectedPreview
         let fileTitle = "PhotoPick — " + files[index]
+        saveButton.sensitive = !saving && cached?.image != nil
         marks.area.sensitive = cached?.image != nil
         if let photo = cached?.image {
             preview.setPaintable(photo.texture)

@@ -61,3 +61,14 @@ done:
         vips_error_clear();
     return pixels;
 }
+
+// Swift cannot call vips_jpegsave's variadic quality option directly.
+static inline int photopick_write_jpeg(const void *rgb, size_t length,
+                                       int width, int height, const char *path) {
+    VipsImage *image = vips_image_new_from_memory(rgb, length, width, height, 3, VIPS_FORMAT_UCHAR);
+    if (!image)
+        return -1;
+    int result = vips_jpegsave(image, path, "Q", 90, NULL);
+    g_object_unref(image);
+    return result;
+}
