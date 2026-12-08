@@ -8,4 +8,5 @@ app.onActivate {
     }
     browser?.window.present()
 }
+app.onShutdown { browser?.saveSettings() }
 app.run()

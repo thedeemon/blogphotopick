@@ -83,7 +83,7 @@ struct Transformations {
     }
 }
 
-struct OutputSize: Equatable, Sendable {
+struct OutputSize: Codable, Equatable, Sendable {
     var width: Int32 = 1920
     var height: Int32 = 1200
 }

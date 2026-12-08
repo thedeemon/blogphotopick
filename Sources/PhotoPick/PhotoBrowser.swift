@@ -13,11 +13,11 @@ final class PhotoBrowser {
     private var displayedIndex: Int?
     private lazy var marks = PreviewMarks(preview: preview)
     private let message = Label("")
-    private var folder = URL(fileURLWithPath: "/home/dee/Photos/Bedford", isDirectory: true)
+    private var folder: URL
     private var files: [String] = []
     private var requests = PhotoRequests<PhotoLoader.Photo>()
     private var transformations: [URL: Transformations] = [:]
-    private var outputSize = OutputSize()
+    private var outputSize: OutputSize
     private let widthField = Entry()
     private let heightField = Entry()
     private let outputField = Entry()
@@ -29,6 +29,9 @@ final class PhotoBrowser {
     private var settle: MainContext.Task?
 
     init(application: Application) {
+        let settings = BrowserSettings.load()
+        folder = URL(fileURLWithPath: settings.inputFolder, isDirectory: true)
+        outputSize = settings.outputSize
         self.application = application
         window = ApplicationWindow(application: application, title: "PhotoPick", width: 1300, height: 720)
         scroll.child = list.view
@@ -74,7 +77,7 @@ final class PhotoBrowser {
         body.append(Separator(orientation: .vertical))
         body.append(canvas)
         let layout = ToolbarView(content: body, topBar: HeaderBar())
-        layout.addTopBar(makeToolbar())
+        layout.addTopBar(makeToolbar(outputPath: settings.outputPath))
         window.setContent(layout)
 
         let adjustment = scroll.verticalAdjustment
@@ -90,7 +93,18 @@ final class PhotoBrowser {
         openFolder(folder)
     }
 
-    private func makeToolbar() -> Widget {
+    private var enteredSize: OutputSize? {
+        guard let width = Int32(widthField.text), width > 0,
+              let height = Int32(heightField.text), height > 0 else { return nil }
+        return OutputSize(width: width, height: height)
+    }
+
+    func saveSettings() {
+        BrowserSettings(inputFolder: folder.path, outputPath: outputField.text,
+                        outputSize: enteredSize ?? outputSize).save()
+    }
+
+    private func makeToolbar(outputPath: String) -> Widget {
         let row = Box(orientation: .horizontal, spacing: 6)
         row.setMargins(6)
 
@@ -128,7 +142,7 @@ final class PhotoBrowser {
         }
 
         controls.append(Label("Out:"))
-        configure(outputField, text: "/home/dee/zhzm/pic01.jpg", columns: 32)
+        configure(outputField, text: outputPath, columns: 32)
         outputField.tooltipText = "Output file"
         outputField.addController(outputFocus)
         controls.append(outputField)
@@ -155,18 +169,14 @@ final class PhotoBrowser {
         dimensions.addController(sizeFocus)
         let commit: @MainActor () -> Void = { [weak self] in
             guard let self else { return }
-            let width = widthField, height = heightField
-            if let w = Int32(width.text), w > 0, let h = Int32(height.text), h > 0 {
-                let size = OutputSize(width: w, height: h)
-                if size != outputSize {
-                    outputSize = size
-                    requests.invalidateOutputSize()
-                    if files.indices.contains(list.selection.selected) { showSelection(list.selection.selected) }
-                    dispatchJobs()
-                }
+            if let size = enteredSize, size != outputSize {
+                outputSize = size
+                requests.invalidateOutputSize()
+                if files.indices.contains(list.selection.selected) { showSelection(list.selection.selected) }
+                dispatchJobs()
             }
-            width.text = String(outputSize.width)
-            height.text = String(outputSize.height)
+            widthField.text = String(outputSize.width)
+            heightField.text = String(outputSize.height)
         }
         widthField.onActivate(commit)
         heightField.onActivate(commit)
