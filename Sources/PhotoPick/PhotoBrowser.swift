@@ -25,7 +25,6 @@ final class PhotoBrowser {
     private var savedFiles: [URL: String] = [:]
     private let sizeFocus = EventControllerFocus()
     private var settle: MainContext.Task?
-    private var closeTiming: (start: UInt64, previous: UInt64)?
 
     init(application: Application) {
         window = ApplicationWindow(application: application, title: "PhotoPick", width: 1300, height: 720)
@@ -75,18 +74,6 @@ final class PhotoBrowser {
         layout.addTopBar(makeToolbar())
         window.setContent(layout)
 
-        window.onCloseRequest { [weak self] in
-            if let self {
-                let now = DispatchTime.now().uptimeNanoseconds
-                closeTiming = (now, now)
-                print("closeWindow (\(files.count) photos): close request received")
-            }
-            return false // Continue GTK's normal close handling.
-        }
-        list.view.onUnmap { [weak self] in self?.recordCloseStage("thumbnail list unmap") }
-        window.onUnmap { [weak self] in self?.recordCloseStage("window unmap") }
-        window.onUnrealize { [weak self] in self?.recordCloseStage("window unrealize") }
-
         let adjustment = scroll.verticalAdjustment
         adjustment.onValueChanged { [weak self] in self?.viewportChanged() }
         adjustment.onChanged { [weak self] in self?.viewportChanged() }
@@ -98,15 +85,6 @@ final class PhotoBrowser {
             select(index)
         }
         openFolder(folder)
-    }
-
-    func recordCloseStage(_ stage: String) {
-        guard let timing = closeTiming else { return }
-        let now = DispatchTime.now().uptimeNanoseconds
-        closeTiming = (timing.start, now)
-        let interval = Double(now - timing.previous) / 1_000_000
-        let total = Double(now - timing.start) / 1_000_000
-        print("closeWindow " + stage + String(format: ": +%.2f ms (%.2f ms total)", interval, total))
     }
 
     private func makeToolbar() -> Widget {
@@ -154,7 +132,6 @@ final class PhotoBrowser {
         saveButton.sensitive = false
         saveButton.onClicked { [weak self] in self?.saveSelection() }
         controls.append(saveButton)
-        button("Zoom")
         controls.append(Label("rotate:"))
         button("L") { $0.apply(.turn(1)) }
         button("R") { $0.apply(.turn(3)) }
@@ -167,6 +144,8 @@ final class PhotoBrowser {
         let dimensions = Box(orientation: .horizontal, spacing: 6)
         configure(widthField, text: String(outputSize.width), columns: 6)
         configure(heightField, text: String(outputSize.height), columns: 6)
+        gtk_editable_set_max_width_chars(widthField.opaquePointer, 6)
+        gtk_editable_set_max_width_chars(heightField.opaquePointer, 6)
         dimensions.append(widthField)
         dimensions.append(Label("×"))
         dimensions.append(heightField)
@@ -198,24 +177,6 @@ final class PhotoBrowser {
     }
 
     private func openFolder(_ folder: URL) {
-        let start = DispatchTime.now().uptimeNanoseconds
-        var stageStart = start
-        var timings: [String] = []
-        func milliseconds(_ nanoseconds: UInt64) -> String {
-            String(format: "%.2f ms", Double(nanoseconds) / 1_000_000)
-        }
-        func record(_ stage: String) {
-            let now = DispatchTime.now().uptimeNanoseconds
-            timings.append("  " + stage + ": " + milliseconds(now - stageStart))
-            stageStart = now
-        }
-        defer {
-            let total = DispatchTime.now().uptimeNanoseconds - start
-            print((["openFolder " + folder.path] + timings + ["  total: " + milliseconds(total)])
-                .joined(separator: "\n"))
-        }
-
-        let previousCount = files.count
         settle?.cancel()
         files.removeAll()
         list.replaceFiles([])
@@ -226,33 +187,25 @@ final class PhotoBrowser {
         marks.imageChanged()
         message.visible = true
         window.title = "PhotoPick — " + folder.lastPathComponent
-        record("clear previous folder (\(previousCount) photos)")
         let extensions: Set<String> = ["jpg", "jpeg", "png", "webp", "tif", "tiff", "bmp", "gif"]
         do {
             let directory = folder.path
             let entries = try FileManager.default.contentsOfDirectory(atPath: directory)
-            record("enumerate directory (\(entries.count) entries)")
             files = entries.filter { name in
                 guard !name.hasPrefix("."), let dot = name.lastIndex(of: "."),
                       extensions.contains(name[name.index(after: dot)...].lowercased()) else { return false }
                 var info = stat()
                 return lstat(directory + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
             }
-            record("filter image files (\(files.count) photos)")
             files.sort()
-            record("sort filenames")
         } catch {
-            record("enumerate directory (failed)")
             requests.openFolder(count: 0)
             message.text = "Could not open " + folder.path + "\n" + error.localizedDescription
-            record("show folder error")
             return
         }
 
         requests.openFolder(count: files.count)
-        record("reset photo requests")
         list.replaceFiles(files)
-        record("install virtual thumbnail list model")
         scroll.verticalAdjustment.value = 0
         if files.isEmpty {
             message.text = "No photos in " + folder.lastPathComponent
@@ -260,7 +213,6 @@ final class PhotoBrowser {
             list.selection.selected = 0
             viewportChanged()
         }
-        record(files.isEmpty ? "show empty folder" : "select first photo and schedule loads")
     }
 
     private func saveSelection() {

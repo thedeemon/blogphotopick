@@ -8,6 +8,4 @@ app.onActivate {
     }
     browser?.window.present()
 }
-app.onShutdown { browser?.recordCloseStage("application shutdown signal") }
 app.run()
-browser?.recordCloseStage("app.run() returned")
