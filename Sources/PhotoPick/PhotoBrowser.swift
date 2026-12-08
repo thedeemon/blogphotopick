@@ -13,6 +13,11 @@ final class PhotoBrowser {
     private var folder = URL(fileURLWithPath: "/home/dee/Photos/Bedford", isDirectory: true)
     private var files: [String] = []
     private var requests = PhotoRequests<PhotoLoader.Photo>()
+    private var transformations: [URL: Transformations] = [:]
+    private var outputSize = OutputSize()
+    private let widthField = Entry()
+    private let heightField = Entry()
+    private let sizeFocus = EventControllerFocus()
     private var settle: MainContext.Task?
     private var closeTiming: (start: UInt64, previous: UInt64)?
 
@@ -22,7 +27,7 @@ final class PhotoBrowser {
         scroll.setSizeRequest(width: 174)
         scroll.hexpand = false
         scroll.setPolicy(horizontal: GTK_POLICY_NEVER, vertical: GTK_POLICY_AUTOMATIC)
-        preview.contentFit = GTK_CONTENT_FIT_CONTAIN
+        preview.contentFit = GTK_CONTENT_FIT_SCALE_DOWN
         // Overlay children do not set the window's natural size to the photo's dimensions.
         let canvas = Overlay().hexpand().vexpand()
         canvas.child = Box(orientation: .vertical)
@@ -30,9 +35,25 @@ final class PhotoBrowser {
         canvas.addOverlay(marks.area)
         let keys = EventControllerKey()
         gtk_event_controller_set_propagation_phase(keys.opaquePointer, GTK_PHASE_CAPTURE)
-        keys.onKeyPressed { [weak self] key, _, _ in
-            guard key == GDK_KEY_Escape else { return false }
-            self?.marks.clear()
+        keys.onKeyPressed { [weak self] key, _, modifiers in
+            guard let self else { return false }
+            if key == GDK_KEY_Escape {
+                marks.clear()
+                return true
+            }
+            guard !sizeFocus.containsFocus,
+                  modifiers.rawValue & (GDK_CONTROL_MASK.rawValue | GDK_ALT_MASK.rawValue | GDK_SUPER_MASK.rawValue) == 0
+            else { return false }
+            switch Int32(key) {
+            case GDK_KEY_l: apply(.turn(1))
+            case GDK_KEY_r: apply(.turn(3))
+            case GDK_KEY_h: alignHorizon()
+            case GDK_KEY_c: cropSelection()
+            case GDK_KEY_a: apply(.autoLevel)
+            case GDK_KEY_plus, GDK_KEY_KP_Add: apply(.gamma(0.0625))
+            case GDK_KEY_minus, GDK_KEY_KP_Subtract: apply(.gamma(-0.0625))
+            default: return false
+            }
             return true
         }
         window.addController(keys)
@@ -99,31 +120,69 @@ final class PhotoBrowser {
         row.append(browse)
 
         let controls = Box(orientation: .horizontal, spacing: 6)
-        controls.sensitive = false
         row.append(controls)
 
-        func field(_ text: String, columns: Int32) -> Entry {
-            let entry = Entry()
+        func configure(_ entry: Entry, text: String, columns: Int32) {
             entry.text = text
             gtk_editable_set_width_chars(entry.opaquePointer, columns)
-            return entry
+        }
+
+        func button(_ title: String, action: (@MainActor (PhotoBrowser) -> Void)? = nil) {
+            let button = Button(label: title)
+            if let action {
+                button.onClicked { [weak self] in
+                    if let self { action(self) }
+                }
+            } else {
+                button.sensitive = false
+            }
+            controls.append(button)
         }
 
         controls.append(Label("Out:"))
-        let path = field("/tmp/pic01.jpg", columns: 22)
+        let path = Entry()
+        configure(path, text: "/tmp/pic01.jpg", columns: 22)
         path.tooltipText = "Output file"
+        path.sensitive = false
         controls.append(path)
-        controls.append(Button(label: "Save"))
-        controls.append(Button(label: "Zoom"))
+        button("Save")
+        button("Zoom")
         controls.append(Label("rotate:"))
-        for title in ["L", "R", "Horizon", "Crop", "AutoLevel", "Undo", "Undo All"] {
-            controls.append(Button(label: title))
-        }
+        button("L") { $0.apply(.turn(1)) }
+        button("R") { $0.apply(.turn(3)) }
+        button("Horizon") { $0.alignHorizon() }
+        button("Crop") { $0.cropSelection() }
+        button("AutoLevel") { $0.apply(.autoLevel) }
+        button("Undo") { $0.apply(.undo) }
+        button("Undo All") { $0.apply(.undoAll) }
         controls.append(Label("max size:"))
-        controls.append(field("1920", columns: 4))
-        controls.append(Label("×"))
-        controls.append(field("1200", columns: 4))
-        controls.append(Button(label: "?"))
+        let dimensions = Box(orientation: .horizontal, spacing: 6)
+        configure(widthField, text: String(outputSize.width), columns: 4)
+        configure(heightField, text: String(outputSize.height), columns: 4)
+        dimensions.append(widthField)
+        dimensions.append(Label("×"))
+        dimensions.append(heightField)
+        dimensions.addController(sizeFocus)
+        let commit: @MainActor () -> Void = { [weak self] in
+            guard let self else { return }
+            let width = widthField, height = heightField
+            if let w = Int32(width.text), w > 0, let h = Int32(height.text), h > 0 {
+                let size = OutputSize(width: w, height: h)
+                if size != outputSize {
+                    outputSize = size
+                    requests.invalidateOutputSize()
+                    if files.indices.contains(list.selection.selected) { showSelection(list.selection.selected) }
+                    dispatchJobs()
+                }
+            }
+            width.text = String(outputSize.width)
+            height.text = String(outputSize.height)
+        }
+        widthField.onActivate(commit)
+        heightField.onActivate(commit)
+        sizeFocus.onLeave(commit)
+        controls.append(dimensions)
+        button("?")
 
         let toolbar = ScrolledWindow(child: row)
         toolbar.setPolicy(horizontal: GTK_POLICY_AUTOMATIC, vertical: GTK_POLICY_NEVER)
@@ -194,6 +253,30 @@ final class PhotoBrowser {
         record(files.isEmpty ? "show empty folder" : "select first photo and schedule loads")
     }
 
+    private func alignHorizon() {
+        if let angle = marks.horizonAngle { apply(.horizon(angle)) }
+    }
+
+    private func cropSelection() {
+        if let bounds = marks.cropSelection { apply(.crop(bounds)) }
+    }
+
+    private func apply(_ edit: Edit) {
+        let index = list.selection.selected
+        guard files.indices.contains(index) else { return }
+        let url = folder.appendingPathComponent(files[index], isDirectory: false)
+        guard transformations[url, default: Transformations()].apply(edit) else { return }
+        switch edit {
+        case .turn, .horizon, .crop: marks.clear()
+        default: break
+        }
+        requests.invalidatePreview(index)
+        // The selected preview will be replaced by the newly rendered result.
+        // Hide old geometry so a second crop cannot use coordinates from it.
+        showSelection(index)
+        dispatchJobs()
+    }
+
     private func select(_ index: Int) {
         requests.select(index)
         preview.alternativeText = files[index]
@@ -217,7 +300,9 @@ final class PhotoBrowser {
     private func dispatchJobs() {
         while let job = requests.nextJob() {
             let url = folder.appendingPathComponent(files[job.index], isDirectory: false)
-            PhotoLoader.load(url, maxSide: job.kind == .preview ? 4000 : 256) { [weak self] photo in
+            let settings = job.kind == .preview
+                ? RenderSettings(state: transformations[url]?.current ?? State(), size: outputSize) : nil
+            PhotoLoader.load(url, settings: settings) { [weak self] photo in
                 guard let self else { return }
                 switch requests.finish(job, image: photo) {
                 case .selectedPreview:

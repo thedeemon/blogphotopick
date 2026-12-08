@@ -22,12 +22,18 @@ static inline char *photopick_timestamp(VipsImage *image) {
 // call the variadic libvips operations directly.
 static inline unsigned char *photopick_decode(const char *path, int max_side,
                                               int *width, int *height, char **timestamp) {
-    VipsImage *thumb = NULL, *srgb = NULL, *rgba = NULL;
+    VipsImage *original = NULL, *thumb = NULL, *srgb = NULL, *rgba = NULL;
     unsigned char *pixels = NULL;
     size_t length = 0;
     *timestamp = NULL;
-    if (vips_thumbnail(path, &thumb, max_side, "size", VIPS_SIZE_DOWN, NULL) ||
-        vips_colourspace(thumb, &srgb, VIPS_INTERPRETATION_sRGB, NULL))
+    if (max_side == 0) {
+        original = vips_image_new_from_file(path, NULL);
+        if (!original || vips_autorot(original, &thumb, NULL))
+            goto done;
+    } else if (vips_thumbnail(path, &thumb, max_side, "size", VIPS_SIZE_DOWN, NULL)) {
+        goto done;
+    }
+    if (vips_colourspace(thumb, &srgb, VIPS_INTERPRETATION_sRGB, NULL))
         goto done;
 
     if (srgb->Bands == 3) {
@@ -50,6 +56,7 @@ done:
     g_clear_object(&rgba);
     g_clear_object(&srgb);
     g_clear_object(&thumb);
+    g_clear_object(&original);
     if (!pixels)
         vips_error_clear();
     return pixels;

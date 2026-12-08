@@ -41,6 +41,20 @@ final class PreviewMarks {
         area.setDrawFunc { [weak self] cr, _, _ in self?.draw(cr) }
     }
 
+    var cropSelection: CropBounds? {
+        let p = crop.points
+        guard p.count == 2, p[0].x != p[1].x, p[0].y != p[1].y else { return nil }
+        return CropBounds(left: min(p[0].x, p[1].x), top: min(p[0].y, p[1].y),
+                          right: max(p[0].x, p[1].x), bottom: max(p[0].y, p[1].y))
+    }
+
+    var horizonAngle: Double? {
+        guard let frame else { return nil }
+        let p = horizon.positions(in: frame).sorted { $0.x < $1.x }
+        guard p.count == 2, p[0].x != p[1].x, p[0].y != p[1].y else { return nil }
+        return atan2(p[1].y - p[0].y, p[1].x - p[0].x)
+    }
+
     func imageChanged() {
         active = nil
         area.queueDraw()
@@ -54,7 +68,7 @@ final class PreviewMarks {
 
     private var frame: CGRect? {
         guard let size = preview.intrinsicSize, area.width > 0, area.height > 0 else { return nil }
-        let scale = min(Double(area.width) / Double(size.width), Double(area.height) / Double(size.height))
+        let scale = min(1, Double(area.width) / Double(size.width), Double(area.height) / Double(size.height))
         let w = Double(size.width) * scale, h = Double(size.height) * scale
         return CGRect(x: (Double(area.width) - w) / 2, y: (Double(area.height) - h) / 2, width: w, height: h)
     }

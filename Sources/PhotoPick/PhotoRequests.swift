@@ -5,6 +5,7 @@ struct PhotoRequests<Image> {
     struct Job: Hashable {
         let folder: Int
         let index: Int
+        var revision = 0
         let kind: Kind
     }
 
@@ -21,6 +22,7 @@ struct PhotoRequests<Image> {
     private var folder = 0
     private var fileCount = 0
     private var previewOrder: [Int] = []
+    private var revisions: [Int: Int] = [:]
     private var previews: [Int: Preview] = [:]
     var selectedPreview: Preview? { previewOrder.first.flatMap { previews[$0] } }
 
@@ -37,6 +39,7 @@ struct PhotoRequests<Image> {
         folder += 1
         fileCount = count
         previewOrder.removeAll()
+        revisions.removeAll()
         previews.removeAll()
         thumbnailUse.removeAll()
         setViewport(0..<0)
@@ -46,6 +49,19 @@ struct PhotoRequests<Image> {
     mutating func select(_ index: Int) {
         previewOrder = [index, index + 1, index - 1].filter { (0..<fileCount).contains($0) }
         previews = previews.filter { previewOrder.contains($0.key) }
+    }
+
+    mutating func invalidatePreview(_ index: Int) {
+        revisions[index, default: 0] += 1
+        previews.removeValue(forKey: index)
+    }
+
+    mutating func invalidateOutputSize() {
+        for index in previewOrder { invalidatePreview(index) }
+        // An older read for a former neighbor could become relevant again.
+        for job in active.keys where job.folder == folder && job.kind == .preview && !previewOrder.contains(job.index) {
+            invalidatePreview(job.index)
+        }
     }
 
     mutating func setViewport(_ rows: Range<Int>) {
@@ -74,7 +90,7 @@ struct PhotoRequests<Image> {
     mutating func nextJob() -> Job? {
         guard active.count < 4 else { return nil }
         for index in previewOrder where previews[index] == nil {
-            let job = Job(folder: folder, index: index, kind: .preview)
+            let job = Job(folder: folder, index: index, revision: revisions[index, default: 0], kind: .preview)
             if active[job] == nil { return start(job) }
         }
         if !pendingThumbnails.isEmpty {
@@ -103,7 +119,7 @@ struct PhotoRequests<Image> {
         guard let lastUse = active.removeValue(forKey: job), job.folder == folder else { return .none }
         switch job.kind {
         case .preview:
-            guard previewOrder.contains(job.index) else { return .none }
+            guard previewOrder.contains(job.index), job.revision == revisions[job.index, default: 0] else { return .none }
             previews[job.index] = Preview(image: image)
             return job.index == previewOrder.first ? .selectedPreview : .none
         case .thumbnail:
