@@ -19,6 +19,8 @@ final class PhotoBrowser {
     private var folder: URL
     private var files: [String] = []
     private var requests = PhotoRequests<PhotoLoader.Photo>()
+    private var selectedSource: PhotoLoader.DecodedImage?
+    private var loadingSources: [PhotoRequests<PhotoLoader.Photo>.Job: PhotoLoader.DecodedImage] = [:]
     private var transformations: [URL: Transformations] = [:]
     private var outputSize: OutputSize
     private let widthField = Entry()
@@ -196,6 +198,8 @@ final class PhotoBrowser {
 
     private func openFolder(_ folder: URL) {
         settle?.cancel()
+        selectedSource = nil
+        loadingSources.removeAll()
         files.removeAll()
         list.replaceFiles([])
         self.folder = folder
@@ -397,6 +401,18 @@ final class PhotoBrowser {
 
     private func select(_ index: Int) {
         requests.select(index)
+        let url = folder.appendingPathComponent(files[index], isDirectory: false)
+        if selectedSource?.url != url {
+            let loading = loadingSources.values.first { $0.url == url }
+            let source = loading ?? PhotoLoader.DecodedImage(url)
+            selectedSource = source
+            // A prefetched texture can already be visible without its original pixels.
+            if loading != nil || requests.selectedPreview?.image != nil {
+                DispatchQueue.global(qos: .userInitiated).async { [weak source] in
+                    _ = source?.pixels()
+                }
+            }
+        }
         showSelection(index)
         dispatchJobs()
     }
@@ -434,8 +450,16 @@ final class PhotoBrowser {
             let url = folder.appendingPathComponent(files[job.index], isDirectory: false)
             let settings = job.kind == .preview
                 ? RenderSettings(state: transformations[url]?.current ?? State(), size: outputSize) : nil
-            PhotoLoader.load(url, settings: settings) { [weak self] photo in
+            let source: PhotoLoader.DecodedImage
+            if job.kind == .preview, let selectedSource, selectedSource.url == url {
+                source = selectedSource
+            } else {
+                source = PhotoLoader.DecodedImage(url)
+            }
+            if job.kind == .preview { loadingSources[job] = source }
+            PhotoLoader.load(source, settings: settings) { [weak self] photo in
                 guard let self else { return }
+                loadingSources.removeValue(forKey: job)
                 switch requests.finish(job, image: photo) {
                 case .selectedPreview:
                     showSelection(job.index)

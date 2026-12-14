@@ -16,6 +16,23 @@ enum PhotoLoader {
         let timestamp: String?
     }
 
+    final class DecodedImage: Sendable {
+        let url: URL
+        private let original = Mutex<ImagePixels?>(nil)
+
+        init(_ url: URL) {
+            self.url = url
+        }
+
+        func pixels() -> ImagePixels? {
+            original.withLock { cached in
+                if let cached { return cached }
+                cached = readPixels(url, maxSide: 0)
+                return cached
+            }
+        }
+    }
+
     // A single pre-levels bitmap, as in Blogsort. Size is part of the key so
     // changing output dimensions cannot resurrect an older-sized preview.
     private struct GeometryCache: Sendable {
@@ -27,10 +44,10 @@ enum PhotoLoader {
 
     // Decode and orient the photo on a worker. Only texture creation and widget
     // updates run on GTK's main loop.
-    static func load(_ url: URL, settings: RenderSettings?,
+    static func load(_ source: DecodedImage, settings: RenderSettings?,
                      completion: @escaping @MainActor (Photo?) -> Void) {
         DispatchQueue.global(qos: .userInitiated).async {
-            let pixels = render(url, settings: settings)
+            let pixels = render(source, settings: settings)
             MainContext.idle {
                 completion(pixels.map {
                     Photo(texture: Texture(rgbaData: $0.rgba, width: $0.width, height: $0.height),
@@ -41,15 +58,20 @@ enum PhotoLoader {
     }
 
     static func render(_ url: URL, settings: RenderSettings?) -> ImagePixels? {
-        guard let settings else { return decode(url, settings: nil) }
+        render(DecodedImage(url), settings: settings)
+    }
+
+    static func render(_ source: DecodedImage, settings: RenderSettings?) -> ImagePixels? {
+        let url = source.url
+        guard let settings else { return readPixels(url, maxSide: 256) }
         let state = settings.state
-        guard state.levelsChanged else { return decode(url, settings: settings) }
+        guard state.levelsChanged else { return applyGeometry(source, settings: settings) }
         let cached = geometryCache.withLock { cache -> ImagePixels? in
             guard let cache, cache.url == url, cache.settings.size == settings.size,
                   state.hasSameGeometry(as: cache.settings.state) else { return nil }
             return cache.pixels
         }
-        guard var pixels = cached ?? decode(url, settings: settings) else { return nil }
+        guard var pixels = cached ?? applyGeometry(source, settings: settings) else { return nil }
         if cached == nil {
             geometryCache.withLock { $0 = GeometryCache(url: url, settings: settings, pixels: pixels) }
         }
@@ -57,13 +79,18 @@ enum PhotoLoader {
         return pixels
     }
 
-    private static func decode(_ url: URL, settings: RenderSettings?) -> ImagePixels? {
-        guard var pixels = readPixels(url, maxSide: settings == nil ? 256 : 0) else { return nil }
-        if let settings, !pixels.applyGeometry(settings) { return nil }
+    private static func applyGeometry(_ source: DecodedImage, settings: RenderSettings) -> ImagePixels? {
+        guard var pixels = source.pixels(), pixels.applyGeometry(settings) else { return nil }
         return pixels
     }
 
     private static func readPixels(_ url: URL, maxSide: Int32) -> ImagePixels? {
+        timedPixelOperation("readPixels (\(url.lastPathComponent))") {
+            decode(url, maxSide: maxSide)
+        }
+    }
+
+    private static func decode(_ url: URL, maxSide: Int32) -> ImagePixels? {
         var width: Int32 = 0
         var height: Int32 = 0
         var timestamp: UnsafeMutablePointer<CChar>?

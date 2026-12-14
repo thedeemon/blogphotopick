@@ -1,5 +1,14 @@
 import Foundation
 
+func timedPixelOperation<Result>(_ name: String, _ operation: () -> Result) -> Result {
+    // let start = DispatchTime.now().uptimeNanoseconds
+    let result = operation()
+    // let elapsed = DispatchTime.now().uptimeNanoseconds - start
+    // let milliseconds = String(format: "%.3f", Double(elapsed) / 1_000_000)
+    // print("\(name) \(milliseconds) ms")
+    return result
+}
+
 /// Straight, 8-bit RGBA pixels in row-major order.
 struct ImagePixels: Sendable {
     var rgba: [UInt8]
@@ -10,16 +19,20 @@ struct ImagePixels: Sendable {
     mutating func applyGeometry(_ settings: RenderSettings) -> Bool {
         let state = settings.state
         let turns = state.quarterTurns & 3
-        if turns != 0 { self = quarterTurned(turns) }
+        if turns != 0 {
+            self = timedPixelOperation("applyGeometry.quarterTurned") { quarterTurned(turns) }
+        }
         if state.angle != 0 {
-            guard let rotated = fineRotated(state.angle) else { return false }
+            let rotated = timedPixelOperation("applyGeometry.fineRotated") { fineRotated(state.angle) }
+            guard let rotated else { return false }
             self = rotated
         }
         if let bounds = state.crop {
-            guard let result = cropped(to: bounds) else { return false }
+            let result = timedPixelOperation("applyGeometry.cropped") { cropped(to: bounds) }
+            guard let result else { return false }
             self = result
         }
-        self = resized(to: settings.size)
+        self = timedPixelOperation("applyGeometry.resized") { resized(to: settings.size) }
         return true
     }
 

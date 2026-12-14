@@ -66,6 +66,22 @@ private func red(_ pixels: ImagePixels) -> [UInt8] {
     }
 }
 
+@Test func editsReuseOriginalPixelsAfterSourceFileIsRemoved() throws {
+    try withPPM(width: 3, height: 1, rgb: [10,10,10, 20,20,20, 30,30,30]) { url in
+        let source = PhotoLoader.DecodedImage(url)
+        let small = RenderSettings(state: State(), size: OutputSize(width: 1, height: 1))
+        let preview = try #require(PhotoLoader.render(source, settings: small))
+        #expect(preview.width == 1)
+        try FileManager.default.removeItem(at: url)
+
+        let rotated = RenderSettings(state: State(quarterTurns: 2))
+        let edited = try #require(PhotoLoader.render(source, settings: rotated))
+        #expect(red(edited) == [30, 20, 10])
+        let restored = try #require(PhotoLoader.render(source, settings: RenderSettings()))
+        #expect(red(restored) == [10, 20, 30])
+    }
+}
+
 @Test func fineRotationMatchesBlogsortInscribedRectangleAndSampling() throws {
     let rgb: [UInt8] = (0..<768).flatMap { i in
         let v = UInt8(((i % 32)*7 + (i / 32)*19) % 256)
