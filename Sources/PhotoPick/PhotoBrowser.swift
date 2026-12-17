@@ -217,7 +217,7 @@ final class PhotoBrowser {
                 guard !name.hasPrefix("."), let dot = name.lastIndex(of: "."),
                       extensions.contains(name[name.index(after: dot)...].lowercased()) else { return false }
                 var info = stat()
-                return lstat(directory + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
+                return stat(directory + "/" + name, &info) == 0 && (info.st_mode & S_IFMT) == S_IFREG
             }
             files.sort()
         } catch {
