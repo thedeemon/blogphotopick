@@ -1,6 +1,6 @@
 import Adwaita
 
-let app = Application(id: "com.example.PhotoPick")
+let app = Application(id: "com.thedeemon.BlogPhotoPick")
 var browser: PhotoBrowser?
 app.onActivate {
     if browser == nil {

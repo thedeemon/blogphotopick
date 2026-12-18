@@ -11,8 +11,7 @@ let package = Package(
         .systemLibrary(name: "CVips", pkgConfig: "vips"),
         .executableTarget(
             name: "PhotoPick",
-            dependencies: ["CVips", .product(name: "Adwaita", package: "swift-adwaita")],
-            resources: [.copy("help.txt")]
+            dependencies: ["CVips", .product(name: "Adwaita", package: "swift-adwaita")]
         ),
         .testTarget(name: "PhotoPickTests", dependencies: ["PhotoPick"])
     ]

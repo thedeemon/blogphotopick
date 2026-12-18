@@ -1,3 +1,4 @@
+let helpText = """
 Select an image or folder by pressing Browse button.
 Images from that folder will be displayed as thumbnails on the left.
 You can use keyboard up/down arrows to iterate over images or just use
@@ -42,3 +43,5 @@ In the left window thumbnails of saved images are marked with green border.
 * You can undo your last operation (rotate, crop or autolevel) by pressing
 "Undo" window button. By pressing "Undo all" you cancel all transformations
 and get the original image.
+
+"""

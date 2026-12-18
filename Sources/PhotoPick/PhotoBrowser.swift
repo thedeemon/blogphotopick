@@ -289,20 +289,12 @@ final class PhotoBrowser {
             helpWindow.present()
             return
         }
-        let text: String
-        if let url = Bundle.module.url(forResource: "help", withExtension: "txt"),
-           let contents = try? String(contentsOf: url, encoding: .utf8) {
-            text = contents
-        } else {
-            text = "Could not load the help text."
-        }
-
         let helpWindow = ApplicationWindow(application: application, title: "PhotoPick Help", width: 760, height: 900)
         helpWindow.modal = true
         helpWindow.transientFor = window
 
         let textView = TextView()
-        textView.text = text
+        textView.text = helpText
         textView.editable = false
         textView.cursorVisible = false
         textView.wrapMode = .wordChar
