@@ -1,0 +1,89 @@
+app-id: com.thedeemon.BlogPhotoPick
+runtime: org.gnome.Platform
+runtime-version: '51'
+sdk: org.gnome.Sdk
+sdk-extensions:
+  - org.freedesktop.Sdk.Extension.swift6
+command: BlogPhotoPick
+finish-args:
+  - --share=ipc
+  - --socket=wayland
+  - --socket=fallback-x11
+  - --device=dri
+  - --filesystem=host
+  # Include temporary files, removable drives and GVfs mounts.
+  - --filesystem=/tmp
+  - --filesystem=/var
+  - --filesystem=/run/media
+  - --filesystem=xdg-run/gvfs
+
+modules:
+  - name: libvips
+    buildsystem: meson
+    config-opts:
+      - -Dexamples=false
+      - -Dcplusplus=false
+      - -Dintrospection=disabled
+      - -Dvapi=false
+      - -Djpeg=enabled
+      - -Dexif=enabled
+      - -Dpng=enabled
+      - -Dtiff=enabled
+      - -Dwebp=enabled
+    cleanup:
+      - /bin
+      - /include
+      - /lib/pkgconfig
+      - /share/man
+    sources:
+      - type: archive
+        url: https://github.com/libvips/libvips/releases/download/v8.18.7/vips-8.18.7.tar.xz
+        sha256: 5baaead3b0bb20ffdb9e9ff09aa9fda08620923df77b63b436654cb5e0b3bf94
+
+  - name: BlogPhotoPick
+    buildsystem: simple
+    build-options:
+      append-path: /usr/lib/sdk/swift6/usr/bin
+      prepend-ld-library-path: /usr/lib/sdk/swift6/usr/lib
+    build-commands:
+      # Use the pinned checkout offline and omit the documentation-only plugin.
+      - sed -i 's|\.package(url:.*swift-adwaita.git".*)|.package(path:"swift-adwaita")|' Package.swift
+      - sed -i '/swift-docc-plugin.git/d' swift-adwaita/Package.swift
+      - swift build -c release --product BlogPhotoPick --static-swift-stdlib
+      - install -Dm755 .build/release/BlogPhotoPick /app/bin/BlogPhotoPick
+    sources:
+      - type: file
+        path: Package.swift
+      - type: dir
+        path: Sources
+        dest: Sources
+      - type: dir
+        path: Tests
+        dest: Tests
+      - type: git
+        url: https://github.com/makoni/swift-adwaita.git
+        commit: f503642caab043bce5115683c0e9c6b7ad88e6d7
+        dest: swift-adwaita
+
+  - name: metainfo
+    buildsystem: simple
+    build-commands:
+      - install -Dm644 com.thedeemon.BlogPhotoPick.metainfo.xml /app/share/metainfo/com.thedeemon.BlogPhotoPick.metainfo.xml
+      - install -Dm644 com.thedeemon.BlogPhotoPick.desktop /app/share/applications/com.thedeemon.BlogPhotoPick.desktop
+      - install -Dm644 com.thedeemon.BlogPhotoPick.svg /app/share/icons/hicolor/scalable/apps/com.thedeemon.BlogPhotoPick.svg
+    sources:
+      - type: file
+        path: com.thedeemon.BlogPhotoPick.svg
+      - type: file
+        path: com.thedeemon.BlogPhotoPick.metainfo.xml
+      - type: inline
+        dest-filename: com.thedeemon.BlogPhotoPick.desktop
+        contents: |
+          [Desktop Entry]
+          Type=Application
+          Name=BlogPhotoPick
+          Comment=Browse, crop and resize photos for a blog
+          Exec=BlogPhotoPick
+          Icon=com.thedeemon.BlogPhotoPick
+          Categories=Graphics;Photography;
+          Terminal=false

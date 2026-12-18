@@ -1,0 +1,16 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<component type="desktop-application">
+  <id>com.thedeemon.BlogPhotoPick</id>
+  <metadata_license>CC0-1.0</metadata_license>
+  <name>BlogPhotoPick</name>
+  <summary>Browse, crop and resize photos for a blog</summary>
+  <description>
+    <p>Browse a folder of photos, straighten horizons, crop images and adjust brightness.
+    Export JPEGs that fit your chosen dimensions with automatically numbered filenames.</p>
+  </description>
+  <launchable type="desktop-id">com.thedeemon.BlogPhotoPick.desktop</launchable>
+  <url type="homepage">https://github.com/thedeemon/blogphotopick</url>
+  <releases>
+    <release version="1.0.0" date="2026-12-18"/>
+  </releases>
+</component>
